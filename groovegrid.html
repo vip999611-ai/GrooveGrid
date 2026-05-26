@@ -1,0 +1,1042 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GrooveGrid - 零基础音乐制作站</title>
+    
+    <!-- 引入 Tailwind CSS 进行现代且响应式的样式布局 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 引入 Tone.js 作为核心音频引擎 (无需外部音频文件，完全基于浏览器合成) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    
+    <!-- 引入 Phosphor Icons 用于精美的 UI 图标 -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap');
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a; /* Tailwind slate-900 */
+            color: #f8fafc;
+            user-select: none; /* 防止快速点击时选中文本 */
+            overflow-x: hidden;
+        }
+
+        /* 自定义滚动条 */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #1e293b;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #475569;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #64748b;
+        }
+
+        /* 步进网格的基础按钮样式 */
+        .step-btn {
+            width: 100%;
+            aspect-ratio: 1 / 1;
+            border-radius: 0.375rem; /* rounded-md */
+            background-color: #334155; /* slate-700 */
+            border: 2px solid #1e293b;
+            transition: all 0.1s ease;
+            cursor: pointer;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.3);
+        }
+
+        .step-btn:hover {
+            background-color: #475569;
+        }
+
+        /* 鼓机激活状态 (霓虹蓝) */
+        .step-btn.drum-active {
+            background-color: #38bdf8; /* sky-400 */
+            border-color: #0ea5e9;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.6), inset 0 0 5px rgba(255,255,255,0.5);
+        }
+
+        /* 旋律激活状态 (霓虹紫) */
+        .step-btn.synth-active {
+            background-color: #c084fc; /* purple-400 */
+            border-color: #a855f7;
+            box-shadow: 0 0 10px rgba(192, 132, 252, 0.6), inset 0 0 5px rgba(255,255,255,0.5);
+        }
+
+        /* 贝斯激活状态 (霓虹绿) */
+        .step-btn.bass-active {
+            background-color: #4ade80; /* green-400 */
+            border-color: #22c55e;
+            box-shadow: 0 0 10px rgba(74, 222, 128, 0.6), inset 0 0 5px rgba(255,255,255,0.5);
+        }
+
+        /* 当前播放列的高亮指示器 */
+        .step-btn.playing {
+            transform: scale(0.95);
+            filter: brightness(1.5);
+        }
+
+        .step-btn.playing:not(.drum-active):not(.synth-active) {
+            background-color: #cbd5e1; /* slate-300 */
+        }
+
+        /* 节拍指示器底色，每 4 拍区分一下颜色帮助打拍子 */
+        .beat-marker-1 { background-color: #1e293b; } /* 拍子 1,2,3,4 */
+        .beat-marker-2 { background-color: #0f172a; } /* 拍子 5,6,7,8 */
+
+        /* 初始遮罩层，用于获取浏览器播放音频的权限 */
+        #start-overlay {
+            backdrop-filter: blur(10px);
+            z-index: 50;
+        }
+
+        /* 滑块自定义样式 */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            margin-top: -6px;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #475569;
+            border-radius: 2px;
+        }
+
+        /* 增加 AI 加载动画的自定义转速 */
+        @keyframes spin-slow {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        .animate-spin-slow {
+            animation: spin-slow 3s linear infinite;
+        }
+    </style>
+</head>
+<body class="flex flex-col h-screen">
+
+    <!-- 音频环境初始化遮罩 (浏览器策略要求必须由用户交互触发音频) -->
+    <div id="start-overlay" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/80 transition-opacity duration-500">
+        <div class="bg-slate-800 p-8 rounded-2xl shadow-2xl text-center max-w-md border border-slate-700">
+            <i class="ph-fill ph-music-notes text-6xl text-sky-400 mb-4 animate-bounce"></i>
+            <h1 class="text-3xl font-extrabold mb-2 bg-gradient-to-r from-sky-400 to-purple-500 bg-clip-text text-transparent">GrooveGrid</h1>
+            <p class="text-slate-400 mb-6 leading-relaxed">专为零基础打造的音乐编辑器。<br>只需在网格上点点画画，就能创造属于你的专业律动！</p>
+            <button id="start-btn" class="w-full py-4 bg-gradient-to-r from-sky-500 to-purple-600 hover:from-sky-400 hover:to-purple-500 text-white font-bold rounded-xl text-lg shadow-[0_0_20px_rgba(56,189,248,0.4)] transition-all transform hover:scale-105 active:scale-95">
+                开始创作
+            </button>
+        </div>
+    </div>
+
+    <!-- 顶部导航与控制栏 -->
+    <header class="bg-slate-800 border-b border-slate-700 p-4 flex flex-col sm:flex-row items-center justify-between gap-4 z-10 shadow-md">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 bg-gradient-to-br from-sky-400 to-purple-600 rounded-lg flex items-center justify-center shadow-lg">
+                <i class="ph-bold ph-waveform text-white text-xl"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-bold tracking-wide">GrooveGrid</h1>
+                <p class="text-xs text-sky-400 font-semibold uppercase tracking-widest">Beginner Studio</p>
+            </div>
+            <!-- 显示 AI 生成的曲名 -->
+            <div class="hidden md:block ml-4 pl-4 border-l border-slate-600">
+                <p id="track-name" class="text-sm font-bold bg-gradient-to-r from-purple-400 to-pink-500 bg-clip-text text-transparent transition-all">My First Groove</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-6 bg-slate-900 px-6 py-2 rounded-full border border-slate-700 shadow-inner">
+            
+            <!-- AI 生成按钮 -->
+            <button id="ai-gen-btn" class="flex items-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white px-3 py-1.5 rounded-full font-bold shadow-[0_0_10px_rgba(168,85,247,0.4)] transition-all transform hover:scale-105 active:scale-95" aria-label="让 AI 生成音乐灵感">
+                <i class="ph-fill ph-magic-wand"></i>
+                <span class="text-xs hidden sm:inline">AI 灵感</span>
+            </button>
+
+            <div class="h-6 w-px bg-slate-700"></div>
+
+            <!-- 播放/停止按钮 -->
+            <button id="play-btn" class="text-slate-300 hover:text-sky-400 transition-colors flex items-center gap-2 group" aria-label="播放或暂停">
+                <i class="ph-fill ph-play-circle text-4xl group-hover:scale-110 transition-transform drop-shadow-[0_0_8px_rgba(56,189,248,0)] group-hover:drop-shadow-[0_0_8px_rgba(56,189,248,0.5)]" id="play-icon"></i>
+            </button>
+            
+            <div class="h-8 w-px bg-slate-700"></div>
+
+            <!-- BPM (速度) 控制 -->
+            <div class="flex flex-col w-32">
+                <div class="flex justify-between text-xs text-slate-400 mb-1 font-semibold">
+                    <span>Tempo</span>
+                    <span id="bpm-display" class="text-sky-300">120 BPM</span>
+                </div>
+                <input type="range" id="bpm-slider" min="60" max="180" value="120">
+            </div>
+
+            <div class="h-8 w-px bg-slate-700"></div>
+
+            <!-- Swing (摇摆度/律动) 控制 -->
+            <div class="flex flex-col w-32 hidden md:flex">
+                <div class="flex justify-between text-xs text-slate-400 mb-1 font-semibold">
+                    <span>Swing</span>
+                    <span id="swing-display" class="text-green-400">0%</span>
+                </div>
+                <input type="range" id="swing-slider" min="0" max="100" value="0">
+            </div>
+            
+            <div class="h-8 w-px bg-slate-700 hidden md:block"></div>
+
+            <!-- 导出录音按钮 (PRO Feature) -->
+            <button id="record-btn" class="flex flex-col items-center text-slate-400 hover:text-red-400 transition-colors group" aria-label="录制并导出">
+                <div class="relative">
+                    <i class="ph-fill ph-record text-xl group-hover:animate-pulse"></i>
+                    <div id="record-indicator" class="absolute -top-1 -right-1 w-2 h-2 bg-red-500 rounded-full hidden animate-ping"></div>
+                </div>
+                <span id="record-text" class="text-[10px] mt-0.5">录制导出</span>
+            </button>
+
+            <div class="h-8 w-px bg-slate-700"></div>
+
+            <!-- 清除按钮 -->
+            <button id="clear-btn" class="text-slate-400 hover:text-rose-400 transition-colors flex flex-col items-center" aria-label="清空画布">
+                <i class="ph-bold ph-trash text-xl"></i>
+                <span class="text-[10px] mt-0.5">清空</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- 主体编辑区域 -->
+    <main class="flex-1 overflow-auto p-4 sm:p-8 relative">
+        <div class="max-w-6xl mx-auto space-y-8 pb-20">
+            
+            <!-- 提示信息 -->
+            <div class="bg-slate-800/50 border border-slate-700 p-4 rounded-xl flex items-start gap-3">
+                <i class="ph-fill ph-info text-sky-400 text-xl flex-shrink-0 mt-0.5"></i>
+                <p class="text-sm text-slate-300">
+                    <strong class="text-white">制作人提示：</strong>现在你拥有了三层架构！先铺设 <strong>Drums (鼓点)</strong> 建立心跳，再用 <strong>Bass (贝斯)</strong> 铺垫浑厚的低音线条，最后点缀 <strong>Synth (旋律)</strong>。尝试调节顶部的 <strong>Swing</strong> 滑块，感受律动产生的奇妙魔法！
+                </p>
+            </div>
+
+            <!-- 演出与混音台 (Mixer & Performance PRO) -->
+            <section class="bg-slate-900 border border-slate-700 rounded-xl p-4 shadow-lg flex flex-col lg:flex-row gap-6">
+                
+                <!-- 左侧：混音轨道 -->
+                <div class="flex-1">
+                    <div class="flex items-center gap-2 mb-4">
+                        <i class="ph-fill ph-sliders-horizontal text-slate-300 text-xl"></i>
+                        <h2 class="text-md font-bold text-slate-300">轨道混音 (Mixer)</h2>
+                    </div>
+                    <div class="grid grid-cols-3 gap-4">
+                        <!-- Drum 混音 -->
+                        <div class="flex flex-col gap-2 bg-slate-800/50 p-3 rounded-lg border border-slate-700">
+                            <div class="flex justify-between items-center">
+                                <label class="text-xs text-sky-400 font-bold">DRUMS</label>
+                                <button class="mute-btn text-[10px] px-2 py-0.5 rounded bg-slate-700 text-slate-300 hover:bg-slate-600 transition-colors" data-track="drum">MUTE</button>
+                            </div>
+                            <input type="range" id="vol-drum" min="-30" max="6" value="0" class="w-full">
+                            <span id="vol-drum-val" class="text-[10px] text-right text-slate-400 font-mono">0dB</span>
+                        </div>
+                        <!-- Bass 混音 -->
+                        <div class="flex flex-col gap-2 bg-slate-800/50 p-3 rounded-lg border border-slate-700">
+                            <div class="flex justify-between items-center">
+                                <label class="text-xs text-green-400 font-bold">BASS</label>
+                                <button class="mute-btn text-[10px] px-2 py-0.5 rounded bg-slate-700 text-slate-300 hover:bg-slate-600 transition-colors" data-track="bass">MUTE</button>
+                            </div>
+                            <input type="range" id="vol-bass" min="-30" max="6" value="0" class="w-full">
+                            <span id="vol-bass-val" class="text-[10px] text-right text-slate-400 font-mono">0dB</span>
+                        </div>
+                        <!-- Synth 混音 -->
+                        <div class="flex flex-col gap-2 bg-slate-800/50 p-3 rounded-lg border border-slate-700">
+                            <div class="flex justify-between items-center">
+                                <label class="text-xs text-purple-400 font-bold">SYNTH</label>
+                                <button class="mute-btn text-[10px] px-2 py-0.5 rounded bg-slate-700 text-slate-300 hover:bg-slate-600 transition-colors" data-track="synth">MUTE</button>
+                            </div>
+                            <input type="range" id="vol-synth" min="-30" max="6" value="-3" class="w-full">
+                            <span id="vol-synth-val" class="text-[10px] text-right text-slate-400 font-mono">-3dB</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 右侧：全局特效与可视化 -->
+                <div class="flex-1 flex flex-col gap-4 border-t lg:border-t-0 lg:border-l border-slate-700 pt-4 lg:pt-0 lg:pl-6">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2">
+                            <i class="ph-fill ph-wave-sawtooth text-slate-300 text-xl"></i>
+                            <h2 class="text-md font-bold text-slate-300">主控 (Mastering)</h2>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <label class="text-xs text-amber-400 font-bold">DJ Filter (LPF)</label>
+                            <span id="filter-val" class="text-[10px] text-slate-400 font-mono w-10 text-right">20kHz</span>
+                        </div>
+                    </div>
+                    <!-- DJ Filter 滑块 -->
+                    <input type="range" id="master-filter" min="200" max="20000" value="20000" class="w-full accent-amber-500">
+                    
+                    <!-- 频谱分析仪屏幕 -->
+                    <div class="w-full h-16 bg-black rounded-lg border border-slate-700 relative overflow-hidden shadow-[inset_0_0_10px_rgba(0,0,0,0.8)]">
+                        <canvas id="analyzer-canvas" class="absolute inset-0 w-full h-full"></canvas>
+                        <div class="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent pointer-events-none"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 鼓机部分 (Rhythm) -->
+            <section>
+                <div class="flex items-center gap-2 mb-3">
+                    <i class="ph-fill ph-drum text-sky-400 text-2xl"></i>
+                    <h2 class="text-lg font-bold text-slate-200">节奏鼓机 (Drums)</h2>
+                </div>
+                <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 overflow-x-auto shadow-lg">
+                    <!-- 动态生成的鼓机网格将放在这里 -->
+                    <div id="drum-grid-container" class="min-w-[700px]"></div>
+                </div>
+            </section>
+
+            <!-- 旋律部分 (Melody) -->
+            <section>
+                <div class="flex items-center gap-2 mb-3">
+                    <i class="ph-fill ph-piano-keys text-purple-400 text-2xl"></i>
+                    <h2 class="text-lg font-bold text-slate-200">和弦旋律 (Synth)</h2>
+                </div>
+                <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 overflow-x-auto shadow-lg">
+                    <!-- 动态生成的旋律网格将放在这里 -->
+                    <div id="synth-grid-container" class="min-w-[700px]"></div>
+                </div>
+            </section>
+
+            <!-- 贝斯部分 (Bassline) -->
+            <section>
+                <div class="flex items-center gap-2 mb-3">
+                    <i class="ph-fill ph-speaker-hifi text-green-400 text-2xl"></i>
+                    <h2 class="text-lg font-bold text-slate-200">合成贝斯 (Sub-Bass)</h2>
+                </div>
+                <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 overflow-x-auto shadow-lg">
+                    <!-- 动态生成的贝斯网格将放在这里 -->
+                    <div id="bass-grid-container" class="min-w-[700px]"></div>
+                </div>
+            </section>
+
+        </div>
+    </main>
+
+    <!-- AI 加载遮罩层 -->
+    <div id="ai-loading" class="fixed inset-0 bg-slate-900/80 backdrop-blur-sm z-50 hidden flex-col items-center justify-center transition-opacity">
+        <i class="ph-duotone ph-magic-wand text-6xl text-purple-400 animate-spin-slow mb-4"></i>
+        <h2 class="text-2xl font-bold text-white mb-2 tracking-wide">Gemini 正在创作律动...</h2>
+        <p class="text-slate-400">正在生成鼓点与旋律，请稍候</p>
+    </div>
+
+    <script>
+        /**
+         * GrooveGrid 核心逻辑
+         */
+
+        // --- 配置与状态 ---
+        const NUM_STEPS = 16; // 16 步进 (标准的 4/4 拍，包含 16 个十六分音符)
+        let isPlaying = false;
+        let currentStep = 0;
+
+        // 鼓机配置 (乐器名称及显示标签)
+        const drumTracks = [
+            { id: 'kick', label: 'Kick (底鼓)', icon: 'ph-circle-fill' },
+            { id: 'snare', label: 'Snare (军鼓)', icon: 'ph-square-fill' },
+            { id: 'hihat', label: 'Hi-Hat (踩镲)', icon: 'ph-triangle-fill' },
+            { id: 'clap', label: 'Clap (拍手)', icon: 'ph-hands-clapping-fill' }
+        ];
+
+        // 旋律配置 (使用 C 小调五声音阶，保证初学者随便点都和谐: C, Eb, F, G, Bb)
+        // 从高音到低音排列在 UI 上
+        const synthTracks = [
+            { note: 'C5', label: 'C5' },
+            { note: 'Bb4', label: 'Bb4' },
+            { note: 'G4', label: 'G4' },
+            { note: 'F4', label: 'F4' },
+            { note: 'Eb4', label: 'Eb4' },
+            { note: 'C4', label: 'C4' }
+        ];
+
+        // 贝斯配置 (C 小调五声的低音区，用于铺底)
+        const bassTracks = [
+            { note: 'C3', label: 'C3 (高位)' },
+            { note: 'Bb2', label: 'Bb2' },
+            { note: 'G2', label: 'G2' },
+            { note: 'F2', label: 'F2' },
+            { note: 'Eb2', label: 'Eb2' },
+            { note: 'C2', label: 'C2 (超低)' }
+        ];
+
+        // 状态矩阵：保存网格的点击状态 [trackIndex][stepIndex] = boolean
+        let drumState = Array(drumTracks.length).fill().map(() => Array(NUM_STEPS).fill(false));
+        let synthState = Array(synthTracks.length).fill().map(() => Array(NUM_STEPS).fill(false));
+        let bassState = Array(bassTracks.length).fill().map(() => Array(NUM_STEPS).fill(false));
+
+        // 存储生成的 DOM 元素以便后续快速更新样式
+        let drumDomElements = [];
+        let synthDomElements = [];
+        let bassDomElements = [];
+
+        // --- 音频引擎 (Tone.js) ---
+        let drumSynths = {};
+        let polySynth;
+        let bassSynth;
+        let masterCompressor;
+        let masterReverb;
+        let masterFilter; // PRO: 全局低通滤波器
+        let analyzer;     // PRO: 频谱分析仪
+        let recorder;     // PRO: 音频录制器
+        
+        // 混音总线
+        let drumVol, synthVol, bassVol;
+
+        /**
+         * 初始化 Tone.js 音频路由和乐器
+         */
+        async function initAudio() {
+            try {
+                // 必须等待音频上下文启动
+                await Tone.start();
+                
+                // 1. 设置主控效果器链 (Pro Upgrade: 添加 Filter 和 Analyzer, Recorder)
+                masterFilter = new Tone.Filter(20000, "lowpass").toDestination();
+                masterReverb = new Tone.Reverb({ decay: 2.0, preDelay: 0.05, wet: 0.15 }).connect(masterFilter);
+                masterCompressor = new Tone.Compressor({
+                    threshold: -16,
+                    ratio: 4,
+                    attack: 0.01,
+                    release: 0.1
+                }).connect(masterReverb);
+
+                // 初始化频谱分析仪和录音器并连接到主输出之前
+                analyzer = new Tone.Analyser("fft", 64);
+                recorder = new Tone.Recorder();
+                masterFilter.connect(analyzer);
+                masterFilter.connect(recorder);
+
+                // 2. 初始化调音台 (Volume Nodes)
+                drumVol = new Tone.Volume(0).connect(masterCompressor);
+                synthVol = new Tone.Volume(-3).connect(masterCompressor); // 旋律稍微退后一点
+                bassVol = new Tone.Volume(0).connect(masterCompressor);
+
+                // 3. 创建鼓机合成器 (重新进行 Sound Design 变得更 Punchy)
+                drumSynths.kick = new Tone.MembraneSynth({
+                    pitchDecay: 0.08,
+                    octaves: 5,
+                    oscillator: { type: "sine" },
+                    envelope: { attack: 0.001, decay: 0.5, sustain: 0, release: 0.1 }
+                }).connect(drumVol);
+
+                drumSynths.snare = new Tone.NoiseSynth({
+                    noise: { type: 'white' },
+                    envelope: { attack: 0.001, decay: 0.25, sustain: 0, release: 0.1 }
+                }).connect(drumVol);
+
+                drumSynths.hihat = new Tone.MetalSynth({
+                    frequency: 250,
+                    envelope: { attack: 0.001, decay: 0.05, release: 0.01 },
+                    harmonicity: 5.1,
+                    modulationIndex: 32,
+                    resonance: 4000,
+                    octaves: 1.5,
+                    volume: -12
+                }).connect(drumVol);
+
+                drumSynths.clap = new Tone.NoiseSynth({
+                    noise: { type: 'pink' },
+                    envelope: { attack: 0.001, decay: 0.3, sustain: 0, release: 0.1 },
+                    volume: -5
+                }).connect(drumVol);
+
+                // 4. 创建旋律合成器 
+                polySynth = new Tone.PolySynth(Tone.Synth, {
+                    oscillator: { type: "fatcustom", partials: [1, 0.5, 0.3] }, 
+                    envelope: { attack: 0.01, decay: 0.2, sustain: 0.2, release: 1.2 }
+                }).connect(synthVol);
+                const pingPong = new Tone.PingPongDelay("8n", 0.3).connect(synthVol);
+                polySynth.connect(pingPong);
+
+                // 5. 创建厚实的低音合成器 (Sub-Bass)
+                bassSynth = new Tone.FMSynth({
+                    harmonicity: 1.5,
+                    modulationIndex: 2,
+                    oscillator: { type: "square" },
+                    modulation: { type: "triangle" },
+                    envelope: { attack: 0.05, decay: 0.3, sustain: 0.4, release: 0.8 }
+                }).connect(bassVol);
+
+                // 6. 设置初始速度与律动
+                Tone.Transport.bpm.value = document.getElementById('bpm-slider').value;
+                Tone.Transport.swing = document.getElementById('swing-slider').value / 100;
+
+                // 8. 启动可视化频谱绘制
+                drawAnalyzer();
+
+                // 9. 设置音序器循环逻辑
+                setupSequencer();
+
+                return true;
+            } catch (error) {
+                console.error("Audio initialization failed:", error);
+                alert("无法初始化音频，请刷新页面重试。");
+                return false;
+            }
+        }
+
+        /**
+         * 渲染 UI 网格
+         */
+        function renderGrids() {
+            const drumContainer = document.getElementById('drum-grid-container');
+            const synthContainer = document.getElementById('synth-grid-container');
+            const bassContainer = document.getElementById('bass-grid-container');
+            
+            // 辅助函数：创建一行轨道
+            const createTrackRow = (trackInfo, type, trackIndex, stateArray, domStorage) => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center gap-2 mb-2 last:mb-0';
+                
+                // 左侧标签栏
+                const label = document.createElement('div');
+                label.className = 'w-24 flex-shrink-0 flex items-center gap-2 text-xs font-bold text-slate-400 bg-slate-900 py-2 px-3 rounded-md border border-slate-700';
+                if(trackInfo.icon) {
+                    label.innerHTML = `<i class="ph-fill ${trackInfo.icon}"></i> <span class="truncate">${trackInfo.label.split(' ')[0]}</span>`;
+                } else {
+                    label.innerHTML = `<span class="truncate">${trackInfo.label}</span>`;
+                }
+                row.appendChild(label);
+
+                // 网格按钮容器
+                const stepsContainer = document.createElement('div');
+                stepsContainer.className = 'flex-1 grid grid-cols-16 gap-1.5';
+                stepsContainer.style.gridTemplateColumns = 'repeat(16, minmax(0, 1fr))';
+                
+                const stepElementsRow = [];
+
+                for (let i = 0; i < NUM_STEPS; i++) {
+                    const btn = document.createElement('button');
+                    // 每 4 个步骤使用深浅交替的背景，方便视觉上区分 1,2,3,4 拍
+                    const beatClass = Math.floor(i / 4) % 2 === 0 ? 'beat-marker-1' : 'beat-marker-2';
+                    btn.className = `step-btn ${beatClass}`;
+                    
+                    // 交互逻辑：点击切换状态
+                    btn.addEventListener('click', () => {
+                        const isActive = !stateArray[trackIndex][i];
+                        stateArray[trackIndex][i] = isActive;
+                        
+                        // 播放试听 (仅在暂停时提供点击试听反馈)
+                        if (!isPlaying && isActive) {
+                            if (type === 'drum') playDrumSound(trackInfo.id);
+                            if (type === 'synth') playSynthSound(trackInfo.note);
+                            if (type === 'bass') playBassSound(trackInfo.note);
+                        }
+
+                        // 更新样式
+                        updateButtonStyles(btn, isActive, type);
+                    });
+
+                    stepElementsRow.push(btn);
+                    stepsContainer.appendChild(btn);
+                }
+                
+                domStorage.push(stepElementsRow);
+                row.appendChild(stepsContainer);
+                return row;
+            };
+
+            // 渲染鼓机
+            drumTracks.forEach((track, idx) => {
+                drumContainer.appendChild(createTrackRow(track, 'drum', idx, drumState, drumDomElements));
+            });
+
+            // 渲染旋律
+            synthTracks.forEach((track, idx) => {
+                synthContainer.appendChild(createTrackRow(track, 'synth', idx, synthState, synthDomElements));
+            });
+
+            // 渲染贝斯
+            bassTracks.forEach((track, idx) => {
+                bassContainer.appendChild(createTrackRow(track, 'bass', idx, bassState, bassDomElements));
+            });
+            
+            // 预设一个基础鼓点让用户一开始就有动静
+            presetBasicBeat();
+        }
+
+        function updateButtonStyles(btn, isActive, type) {
+            if (isActive) {
+                if (type === 'drum') btn.classList.add('drum-active');
+                else if (type === 'synth') btn.classList.add('synth-active');
+                else if (type === 'bass') btn.classList.add('bass-active');
+            } else {
+                btn.classList.remove('drum-active', 'synth-active', 'bass-active');
+            }
+        }
+
+        /**
+         * 预设一个简单的 "动次打次" 节奏，避免初始界面太空旷
+         */
+        function presetBasicBeat() {
+            // Kick on 1, 5, 9, 13 (每拍第一个)
+            [0, 4, 8, 12].forEach(step => {
+                drumState[0][step] = true;
+                updateButtonStyles(drumDomElements[0][step], true, 'drum');
+            });
+            // Snare on 5, 13 (第2拍和第4拍)
+            [4, 12].forEach(step => {
+                drumState[1][step] = true;
+                updateButtonStyles(drumDomElements[1][step], true, 'drum');
+            });
+            // Hihat on off-beats
+            [2, 6, 10, 14].forEach(step => {
+                drumState[2][step] = true;
+                updateButtonStyles(drumDomElements[2][step], true, 'drum');
+            });
+            
+            // 基础贝斯律动
+            bassState[5][0] = true; updateButtonStyles(bassDomElements[5][0], true, 'bass'); // C2
+            bassState[5][3] = true; updateButtonStyles(bassDomElements[5][3], true, 'bass');
+            bassState[4][8] = true; updateButtonStyles(bassDomElements[4][8], true, 'bass'); // Eb2
+            bassState[4][11] = true; updateButtonStyles(bassDomElements[4][11], true, 'bass');
+
+            // 一点点旋律
+            synthState[5][4] = true; updateButtonStyles(synthDomElements[5][4], true, 'synth'); // C4
+            synthState[2][12] = true; updateButtonStyles(synthDomElements[2][12], true, 'synth'); // G4
+        }
+
+        // 播放单音的辅助函数
+        function playDrumSound(id, time) {
+            if (!drumSynths[id]) return;
+            if (id === 'kick') drumSynths.kick.triggerAttackRelease("C1", "8n", time);
+            else if (id === 'snare') drumSynths.snare.triggerAttackRelease("16n", time);
+            else if (id === 'hihat') drumSynths.hihat.triggerAttackRelease("32n", time);
+            else if (id === 'clap') drumSynths.clap.triggerAttackRelease("16n", time);
+        }
+
+        function playSynthSound(note, time) {
+            if(!polySynth) return;
+            polySynth.triggerAttackRelease(note, "8n", time);
+        }
+
+        function playBassSound(note, time) {
+            if(!bassSynth) return;
+            bassSynth.triggerAttackRelease(note, "8n", time); // 贝斯使用短触但释放时间长，产生弹性
+        }
+
+        /**
+         * PRO: 绘制频谱分析仪 (Spectrum Analyzer)
+         */
+        function drawAnalyzer() {
+            requestAnimationFrame(drawAnalyzer);
+            if (!analyzer) return;
+
+            const canvas = document.getElementById('analyzer-canvas');
+            if(!canvas) return;
+            const ctx = canvas.getContext('2d');
+            
+            // 匹配 Canvas 的实际分辨率
+            canvas.width = canvas.offsetWidth;
+            canvas.height = canvas.offsetHeight;
+
+            const values = analyzer.getValue();
+            const width = canvas.width;
+            const height = canvas.height;
+            const barWidth = width / values.length;
+
+            ctx.clearRect(0, 0, width, height);
+            
+            // 绘制具有赛博朋克风格的柱状图
+            for (let i = 0; i < values.length; i++) {
+                // Tone.js 频谱返回值范围大致在 -100 到 0 之间
+                const val = Math.max(0, (values[i] + 100) / 100); 
+                const barHeight = val * height;
+                
+                const x = i * barWidth;
+                const y = height - barHeight;
+
+                // 颜色渐变: 绿 -> 黄 -> 红
+                const hue = 120 - (val * 120);
+                ctx.fillStyle = `hsl(${hue}, 100%, 50%)`;
+                
+                ctx.fillRect(x, y, barWidth - 1, barHeight);
+            }
+        }
+
+        /**
+         * 核心音序器循环
+         */
+        function setupSequencer() {
+            // scheduleRepeat 会以 16 分音符 ("16n") 的频率不断触发
+            Tone.Transport.scheduleRepeat((time) => {
+                
+                let notesToPlay = [];
+
+                // 1. 处理鼓机触发
+                drumTracks.forEach((track, trackIndex) => {
+                    if (drumState[trackIndex][currentStep]) {
+                        playDrumSound(track.id, time);
+                    }
+                });
+
+                // 2. 处理旋律触发 (收集当前列需要播放的所有音符作为和弦)
+                synthTracks.forEach((track, trackIndex) => {
+                    if (synthState[trackIndex][currentStep]) {
+                        notesToPlay.push(track.note);
+                    }
+                });
+                
+                if (notesToPlay.length > 0) {
+                    polySynth.triggerAttackRelease(notesToPlay, "8n", time);
+                }
+
+                // 3. 处理低音触发 (单声道，优先触发最高音以防冲突)
+                let bassNoteToPlay = null;
+                bassTracks.forEach((track, trackIndex) => {
+                    if (bassState[trackIndex][currentStep]) {
+                        bassNoteToPlay = track.note; // 按照高到低遍历，取最后覆盖的（最低音），或者取最先的。这里取遍历到的。
+                    }
+                });
+                if (bassNoteToPlay) {
+                    playBassSound(bassNoteToPlay, time);
+                }
+
+                // 4. UI 视觉更新必须通过 Tone.Draw 调度，以确保音频与画面严格同步
+                Tone.Draw.schedule(() => {
+                    // 移除上一列的高亮
+                    const prevStep = currentStep === 0 ? NUM_STEPS - 1 : currentStep - 1;
+                    drumTracks.forEach((_, tIdx) => drumDomElements[tIdx][prevStep].classList.remove('playing'));
+                    synthTracks.forEach((_, tIdx) => synthDomElements[tIdx][prevStep].classList.remove('playing'));
+                    bassTracks.forEach((_, tIdx) => bassDomElements[tIdx][prevStep].classList.remove('playing'));
+
+                    // 增加当前列的高亮
+                    drumTracks.forEach((_, tIdx) => drumDomElements[tIdx][currentStep].classList.add('playing'));
+                    synthTracks.forEach((_, tIdx) => synthDomElements[tIdx][currentStep].classList.add('playing'));
+                    bassTracks.forEach((_, tIdx) => bassDomElements[tIdx][currentStep].classList.add('playing'));
+                }, time);
+
+                // 前进到下一步
+                currentStep = (currentStep + 1) % NUM_STEPS;
+                
+            }, "16n");
+        }
+
+        /**
+         * UI 交互事件绑定
+         */
+        document.addEventListener('DOMContentLoaded', () => {
+            
+            // 渲染 UI
+            renderGrids();
+
+            // 核心元素
+            const startOverlay = document.getElementById('start-overlay');
+            const startBtn = document.getElementById('start-btn');
+            const playBtn = document.getElementById('play-btn');
+            const playIcon = document.getElementById('play-icon');
+            const bpmSlider = document.getElementById('bpm-slider');
+            const bpmDisplay = document.getElementById('bpm-display');
+            const swingSlider = document.getElementById('swing-slider');
+            const swingDisplay = document.getElementById('swing-display');
+            const clearBtn = document.getElementById('clear-btn');
+
+            // 混音器与演出控件
+            const volDrum = document.getElementById('vol-drum');
+            const volDrumVal = document.getElementById('vol-drum-val');
+            const volBass = document.getElementById('vol-bass');
+            const volBassVal = document.getElementById('vol-bass-val');
+            const volSynth = document.getElementById('vol-synth');
+            const volSynthVal = document.getElementById('vol-synth-val');
+            const masterFilterSlider = document.getElementById('master-filter');
+            const filterValDisplay = document.getElementById('filter-val');
+            const muteBtns = document.querySelectorAll('.mute-btn');
+
+            // 录音控件
+            const recordBtn = document.getElementById('record-btn');
+            const recordText = document.getElementById('record-text');
+            const recordIndicator = document.getElementById('record-indicator');
+            let isRecording = false;
+
+            // --- 步骤 1: 用户点击进入，初始化音频 ---
+            startBtn.addEventListener('click', async () => {
+                const ready = await initAudio();
+                if (ready) {
+                    startOverlay.style.opacity = '0';
+                    setTimeout(() => startOverlay.remove(), 500); // 平滑淡出移除
+                }
+            });
+
+            // --- 步骤 2: 播放/暂停控制 ---
+            playBtn.addEventListener('click', async () => {
+                if (Tone.context.state !== 'running') {
+                    await Tone.start();
+                }
+
+                if (isPlaying) {
+                    Tone.Transport.pause();
+                    playIcon.classList.replace('ph-pause-circle', 'ph-play-circle');
+                    playIcon.classList.remove('text-purple-400');
+                    isPlaying = false;
+                } else {
+                    Tone.Transport.start();
+                    playIcon.classList.replace('ph-play-circle', 'ph-pause-circle');
+                    playIcon.classList.add('text-purple-400');
+                    isPlaying = true;
+                }
+            });
+
+            // --- 步骤 3: 速度调节 (BPM) ---
+            bpmSlider.addEventListener('input', (e) => {
+                const newBpm = e.target.value;
+                bpmDisplay.innerText = `${newBpm} BPM`;
+                if(Tone.Transport) Tone.Transport.bpm.value = newBpm;
+            });
+
+            // --- 步骤 3.5: Swing 律动调节 ---
+            swingSlider.addEventListener('input', (e) => {
+                const val = e.target.value;
+                swingDisplay.innerText = `${val}%`;
+                if(Tone.Transport) Tone.Transport.swing = val / 100;
+            });
+
+            // --- 步骤 3.6: 混音器调节 ---
+            volDrum.addEventListener('input', (e) => {
+                volDrumVal.innerText = `${e.target.value}dB`;
+                if(drumVol) drumVol.volume.value = e.target.value;
+            });
+            volBass.addEventListener('input', (e) => {
+                volBassVal.innerText = `${e.target.value}dB`;
+                if(bassVol) bassVol.volume.value = e.target.value;
+            });
+            volSynth.addEventListener('input', (e) => {
+                volSynthVal.innerText = `${e.target.value}dB`;
+                if(synthVol) synthVol.volume.value = e.target.value;
+            });
+
+            // --- 步骤 3.7: 通道静音 (Mute) ---
+            muteBtns.forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const track = e.target.dataset.track;
+                    let volNode = null;
+                    if (track === 'drum') volNode = drumVol;
+                    if (track === 'bass') volNode = bassVol;
+                    if (track === 'synth') volNode = synthVol;
+
+                    if (volNode) {
+                        volNode.mute = !volNode.mute;
+                        if (volNode.mute) {
+                            e.target.classList.replace('bg-slate-700', 'bg-rose-600');
+                            e.target.classList.replace('text-slate-300', 'text-white');
+                        } else {
+                            e.target.classList.replace('bg-rose-600', 'bg-slate-700');
+                            e.target.classList.replace('text-white', 'text-slate-300');
+                        }
+                    }
+                });
+            });
+
+            // --- 步骤 3.8: DJ Filter 效果 ---
+            masterFilterSlider.addEventListener('input', (e) => {
+                const val = e.target.value;
+                if (val >= 20000) filterValDisplay.innerText = 'OFF';
+                else filterValDisplay.innerText = `${Math.round(val/1000)}kHz`;
+                
+                if(masterFilter) {
+                    // 指数平滑映射频率，听觉上更自然
+                    masterFilter.frequency.rampTo(val, 0.1); 
+                }
+            });
+
+            // --- 步骤 4: 录音与导出 (WAV) ---
+            recordBtn.addEventListener('click', async () => {
+                if (!recorder) return;
+                
+                if (!isRecording) {
+                    // 开始录音
+                    recorder.start();
+                    isRecording = true;
+                    
+                    // UI 更新
+                    recordIndicator.classList.remove('hidden');
+                    recordBtn.classList.replace('text-slate-400', 'text-red-500');
+                    recordText.innerText = '停止并下载';
+                    
+                    // 如果没在播放，自动开始播放
+                    if (!isPlaying) playBtn.click();
+                    
+                } else {
+                    // 停止录音并下载
+                    isRecording = false;
+                    const recording = await recorder.stop();
+                    
+                    // 创建下载链接
+                    const url = URL.createObjectURL(recording);
+                    const anchor = document.createElement("a");
+                    anchor.download = `${trackNameDisplay.innerText.replace(/\s+/g, '_')}_GrooveGrid.webm`;
+                    anchor.href = url;
+                    anchor.click();
+                    
+                    // UI 恢复
+                    recordIndicator.classList.add('hidden');
+                    recordBtn.classList.replace('text-red-500', 'text-slate-400');
+                    recordText.innerText = '录制导出';
+                }
+            });
+
+            // --- 步骤 5: 清空画布 ---
+            clearBtn.addEventListener('click', () => {
+                // 重置状态
+                drumState = drumState.map(track => track.fill(false));
+                synthState = synthState.map(track => track.fill(false));
+                bassState = bassState.map(track => track.fill(false));
+                
+                // 重置 UI
+                drumDomElements.forEach(track => track.forEach(btn => updateButtonStyles(btn, false, 'drum')));
+                synthDomElements.forEach(track => track.forEach(btn => updateButtonStyles(btn, false, 'synth')));
+                bassDomElements.forEach(track => track.forEach(btn => updateButtonStyles(btn, false, 'bass')));
+            });
+
+            // --- 步骤 5: AI 灵感生成 (Gemini API 接入) ---
+            const aiGenBtn = document.getElementById('ai-gen-btn');
+            const aiLoading = document.getElementById('ai-loading');
+            const trackNameDisplay = document.getElementById('track-name');
+
+            aiGenBtn.addEventListener('click', async () => {
+                // 显示加载动画
+                aiLoading.classList.remove('hidden');
+                aiLoading.classList.add('flex');
+
+                // 使用 Gemini 3 Flash Preview 模型
+                const apiKey = ""; // 平台会自动注入 API Key
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+
+                // 构造发给大语言模型的提示词和限制架构
+                const payload = {
+                    contents: [{
+                        parts: [{ 
+                            text: "You are a master music producer making a hit track. Compose a cool, groovy 16-step musical pattern. Give it a creative track name. Set a suitable BPM between 80 and 130. Create a complementary drum rhythm, a funky sub-bassline, and an atmospheric melody. Keep it musical, syncopated, and perfectly arranged. Leave some empty space for the groove to breathe." 
+                        }]
+                    }],
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema: {
+                            type: "OBJECT",
+                            properties: {
+                                "trackName": { type: "STRING" },
+                                "bpm": { type: "INTEGER" },
+                                "drums": {
+                                    type: "ARRAY",
+                                    description: "4 arrays (Kick, Snare, Hihat, Clap). 16 booleans each.",
+                                    items: { type: "ARRAY", items: { type: "BOOLEAN" } }
+                                },
+                                "bass": {
+                                    type: "ARRAY",
+                                    description: "6 arrays for the bassline from high to low note. 16 booleans each.",
+                                    items: { type: "ARRAY", items: { type: "BOOLEAN" } }
+                                },
+                                "synth": {
+                                    type: "ARRAY",
+                                    description: "6 arrays for the melody synth from high to low. 16 booleans each.",
+                                    items: { type: "ARRAY", items: { type: "BOOLEAN" } }
+                                }
+                            },
+                            required: ["trackName", "bpm", "drums", "bass", "synth"]
+                        }
+                    }
+                };
+
+                try {
+                    // 发送 API 请求
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    
+                    const result = await response.json();
+                    
+                    // 解析生成的谱子并应用到界面上
+                    if (result.candidates && result.candidates.length > 0) {
+                        const jsonStr = result.candidates[0].content.parts[0].text;
+                        const generatedMusic = JSON.parse(jsonStr);
+                        applyAIPattern(generatedMusic);
+                    }
+                } catch (error) {
+                    console.error("AI Generation Failed:", error);
+                    alert("AI 创作时遇到了一点问题，请重试！");
+                } finally {
+                    // 隐藏加载动画
+                    aiLoading.classList.add('hidden');
+                    aiLoading.classList.remove('flex');
+                }
+            });
+
+            // 将 AI 生成的数据应用到状态和 DOM 中
+            function applyAIPattern(data) {
+                // 1. 停止当前播放以防止杂音
+                const wasPlaying = isPlaying;
+                if (wasPlaying) playBtn.click(); 
+
+                // 2. 更新曲名和 BPM
+                if (data.trackName) trackNameDisplay.innerText = data.trackName;
+                if (data.bpm) {
+                    const safeBpm = Math.max(60, Math.min(180, data.bpm));
+                    bpmSlider.value = safeBpm;
+                    bpmDisplay.innerText = `${safeBpm} BPM`;
+                    Tone.Transport.bpm.value = safeBpm;
+                }
+
+                // 3. 应用鼓机状态
+                if (data.drums && data.drums.length > 0) {
+                    for (let i = 0; i < Math.min(4, data.drums.length); i++) {
+                        for (let j = 0; j < Math.min(16, data.drums[i].length); j++) {
+                            const isActive = Boolean(data.drums[i][j]);
+                            drumState[i][j] = isActive;
+                            updateButtonStyles(drumDomElements[i][j], isActive, 'drum');
+                        }
+                    }
+                }
+
+                // 4. 应用旋律状态
+                if (data.synth && data.synth.length > 0) {
+                    for (let i = 0; i < Math.min(6, data.synth.length); i++) { // 限定只读取前6轨
+                        for (let j = 0; j < Math.min(16, data.synth[i].length); j++) {
+                            const isActive = Boolean(data.synth[i][j]);
+                            synthState[i][j] = isActive;
+                            updateButtonStyles(synthDomElements[i][j], isActive, 'synth');
+                        }
+                    }
+                }
+
+                // 4.5 应用贝斯状态
+                if (data.bass && data.bass.length > 0) {
+                    for (let i = 0; i < Math.min(6, data.bass.length); i++) {
+                        for (let j = 0; j < Math.min(16, data.bass[i].length); j++) {
+                            const isActive = Boolean(data.bass[i][j]);
+                            bassState[i][j] = isActive;
+                            updateButtonStyles(bassDomElements[i][j], isActive, 'bass');
+                        }
+                    }
+                }
+
+                // 5. 如果原本在播放，则恢复播放
+                if (wasPlaying) playBtn.click();
+            }
+
+        });
+
+    </script>
+</body>
+</html>
